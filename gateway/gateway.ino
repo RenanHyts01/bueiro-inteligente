@@ -8,7 +8,7 @@
 #include <WiFi.h>
 #include <HTTPClient.h>
 #include <RadioLib.h>
-#include "secrets.h"  // WIFI_SSID, WIFI_SENHA e SERVIDOR — fora do git
+#include "secrets.h"  // WIFI_SSID, WIFI_SENHA, SERVIDOR e TOKEN — fora do git
 
 // Rádio: TEM QUE SER IGUAL no nó (no_sensor/no_sensor.ino) e no gateway, senão um não ouve o outro.
 const float FREQ_MHZ = 915.0;   // Brasil
@@ -100,6 +100,7 @@ void loop() {
   http.setTimeout(1000);
   http.begin("http://" SERVIDOR "/leituras");
   http.addHeader("Content-Type", "text/plain");
+  http.addHeader("X-Token", TOKEN);  // sem ele o servidor responde 401
   int status = http.POST(corpo);  // negativo = erro de rede (servidor fora, IP errado, sem Wi-Fi)
   http.end();
 

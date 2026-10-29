@@ -1,4 +1,5 @@
 # Postgres + servidor do painel (sensor/servidor.py). Subir: docker compose up -d --build → http://localhost:8080
+# Antes, uma vez: echo TOKEN=$(openssl rand -hex 16) > .env   e ponha o mesmo valor no TOKEN de gateway/secrets.h.
 # Os dados ficam no volume "dados" (sobrevivem a down/up; só somem com docker compose down -v).
 services:
   db:
@@ -25,6 +26,7 @@ services:
     volumes: ["./:/app:ro"]  # lê pagina.h do disco: editou, é só dar F5
     environment:
       DATABASE_URL: postgresql://bueiro:bueiro@db/bueiro
+      TOKEN: ${TOKEN:?crie o .env com TOKEN=... (veja o topo deste arquivo)}
     ports: ["8080:8080"]  # aberto na rede local: o gateway LoRa manda os pacotes pra cá
     depends_on:
       db: { condition: service_healthy }

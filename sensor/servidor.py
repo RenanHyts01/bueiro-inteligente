@@ -2,8 +2,9 @@
 # nó (Heltec V2, no_sensor.ino); aqui grava no banco e serve a página de pagina.h com as mesmas rotas que o ESP32
 # servia (/estado?s=N, /historico?s=N, /info), então a página não muda. Sobe junto com o banco:
 #   docker compose up --build   → http://localhost:8080 (e http://IP_DO_COMPUTADOR:8080 pro gateway)
-# ponytail: POST sem senha, qualquer um na rede local grava leitura; ponha um token no header se a rede não for de confiança.
-import json, os, time
+# POST /leituras exige o header X-Token igual ao TOKEN do .env (o gateway manda o de gateway/secrets.h). Header próprio
+# também barra CSRF: o navegador não manda X-Token pra outro site sem preflight, e aqui não tem OPTIONS.
+import hmac, json, math, os, time
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
@@ -30,10 +31,14 @@ def ler_pacote(corpo):
     if len(p) != 9 or p[0] != 'BI' or any(len(b) != N or set(b) - {'0', '1'} for b in p[5:7]):
         raise ValueError(corpo)
     turb, rssi, snr = float(p[4]), int(p[7]), float(p[8])
-    return [(i, float(p[1 + i]) if p[1 + i] else None, turb, int(p[5][i]), int(p[6][i]), rssi, snr) for i in range(N)]
+    cm = [float(x) if x else None for x in p[1:4]]
+    if not all(math.isfinite(v) for v in [turb, snr] + [c for c in cm if c is not None]):
+        raise ValueError(corpo)  # nan/inf viraria NaN no JSON do /estado e a página acharia que está offline
+    return [(i, cm[i], turb, int(p[5][i]), int(p[6][i]), rssi, snr) for i in range(N)]
 
 
 class Handler(BaseHTTPRequestHandler):
+    timeout = 5  # s: conexão parada não prende uma thread pra sempre
     def responder(self, status, corpo=None, tipo='application/json'):
         self.send_response(status)
         if corpo is not None:
@@ -45,8 +50,13 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path != '/leituras':
             return self.send_error(404)
+        if not hmac.compare_digest(self.headers.get('X-Token', '').encode(), os.environ['TOKEN'].encode()):
+            return self.send_error(401, 'token errado')
         try:
-            linhas = ler_pacote(self.rfile.read(min(int(self.headers.get('Content-Length', 0)), 200)).decode())
+            n = int(self.headers.get('Content-Length', 0))
+            if not 0 < n <= 200:  # negativo viraria read(-1): lê até a conexão fechar
+                raise ValueError(n)
+            linhas = ler_pacote(self.rfile.read(n).decode())
         except (ValueError, UnicodeDecodeError):
             return self.send_error(400, 'pacote inválido')
         sql('insert into leitura (sensor, cm, turb, eco, trig, rssi, snr) values ' + ', '.join(['(%s, %s, %s, %s, %s, %s, %s)'] * N),
@@ -91,7 +101,7 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == '__main__':
     assert ler_pacote('BI,33.1,,12.0,1.80,011,111,-87,9.5\n')[1] == (1, None, 1.8, 1, 1, -87, 9.5)
-    for lixo in ('BI,1,2,3,1.8,011,111,-87', 'XX,1,2,3,1.8,011,111,-87,9', 'BI,1,2,3,1.8,021,111,-87,9', 'BI,a,2,3,1.8,011,111,-87,9'):
+    for lixo in ('BI,1,2,3,1.8,011,111,-87', 'XX,1,2,3,1.8,011,111,-87,9', 'BI,1,2,3,1.8,021,111,-87,9', 'BI,a,2,3,1.8,011,111,-87,9', 'BI,nan,2,3,1.8,011,111,-87,9', 'BI,1,2,3,inf,011,111,-87,9'):
         try:
             ler_pacote(lixo)
             raise AssertionError(lixo)
