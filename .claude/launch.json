@@ -4,8 +4,14 @@
     {
       "name": "preview",
       "runtimeExecutable": "python3",
-      "runtimeArgs": ["sensor/preview.py", "--sensores", "3"],
+      "runtimeArgs": ["sensor/preview.py"],
       "port": 8000
+    },
+    {
+      "name": "servidor",
+      "runtimeExecutable": "docker",
+      "runtimeArgs": ["compose", "up", "--build"],
+      "port": 8080
     }
   ]
 }

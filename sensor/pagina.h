@@ -1,7 +1,8 @@
 // Página servida pelo ESP32 em "/": resumo no topo, mapa com um marcador por sensor (cor pelo nível da água),
-// tabela dos sensores, e painel do sensor selecionado (Operação: nível, tendência, chuva e gráfico;
-// Diagnóstico: pinos e log da ligação dos fios). Busca /estado a cada ~100 ms (gráfico de 5 min, só na memória
+// tabela dos sensores, e painel do sensor selecionado (Operação: nível, turvação, tendência, chuva e gráfico;
+// Diagnóstico: pinos, dados do ESP32 (/info) e log da ligação dos fios). Busca /estado a cada ~100 ms (gráfico de 5 min, só na memória
 // do navegador) e /historico a cada minuto (gráfico de 1 h e 24 h). Prévia sem o ESP32: python3 sensor/preview.py
+// Com LoRa + Postgres quem serve esta página é o sensor/servidor.py (docker compose up), com as mesmas rotas.
 // ponytail: polling simples; troque por WebSocket/SSE se precisar de muitas telas abertas ou de mais de ~10 Hz.
 const char PAGINA[] = R"html(<!doctype html>
 <html lang="pt-BR">
@@ -25,7 +26,8 @@ const char PAGINA[] = R"html(<!doctype html>
   h1 { font-size: 18px; margin: 0; }
   .acoes { display: flex; flex-wrap: wrap; gap: 8px; }
   button { font: inherit; font-size: 14px; color: var(--text); background: var(--surface); border: 1px solid var(--grid); border-radius: 6px; padding: 6px 10px; cursor: pointer; }
-  button:hover { border-color: var(--muted); }
+  .acoes a { font-size: 14px; color: var(--text); text-decoration: none; border: 1px solid var(--grid); border-radius: 6px; padding: 6px 10px; }
+  button:hover, .acoes a:hover { border-color: var(--muted); }
   button[aria-pressed="true"] { background: var(--text); color: var(--surface); border-color: var(--text); }
 
   #resumo { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 1px; background: var(--grid); border-bottom: 1px solid var(--grid); }
@@ -60,6 +62,7 @@ const char PAGINA[] = R"html(<!doctype html>
   #rotulo::before, .ponto::before { content: ''; flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--cor, var(--sem-leitura)); }
   .linha { margin: 12px 0 0; font-size: 14px; font-variant-numeric: tabular-nums; }
   #chuva { color: var(--muted); }
+  #turv { width: 140px; vertical-align: middle; }
 
   .legenda { margin: 20px 0 28px; }
   .legenda p, .titulo-grafico { margin: 0 0 6px; font-size: 12px; color: var(--muted); }
@@ -122,6 +125,7 @@ const char PAGINA[] = R"html(<!doctype html>
     <button id="som" aria-pressed="false">🔔 Som de alerta</button>
     <button id="tv">Modo TV</button>
     <button id="csv">Exportar CSV</button>
+    <a href="/maquete">Maquete</a>  <!-- só no servidor.py/preview.py; o ESP32 sozinho não serve /maquete -->
   </div>
 </header>
 <section id="resumo" aria-label="Resumo">
@@ -154,6 +158,7 @@ const char PAGINA[] = R"html(<!doctype html>
           <div id="rotulo" aria-live="polite">Conectando…</div>
         </div>
       </div>
+      <p class="linha"><label for="turv">Turvação</label> <meter id="turv" min="0" max="100" low="30" high="60" optimum="0" value="0"></meter> <span id="turv-txt">–</span></p>
       <p id="tendencia" class="linha"></p>
       <p id="chuva" class="linha"></p>
       <div class="legenda" aria-hidden="true">
@@ -184,6 +189,8 @@ const char PAGINA[] = R"html(<!doctype html>
         <dt>Leituras válidas</dt><dd id="d-validas">–</dd>
         <dt>Pinos (pull-up)</dt><dd id="d-pinos">–</dd>
       </dl>
+      <h3>ESP32</h3>
+      <dl id="esp"></dl>
       <h3>Ligação dos fios</h3>
       <ul id="log"></ul>
     </div>
@@ -206,8 +213,18 @@ const char PAGINA[] = R"html(<!doctype html>
   // Onde cada sensor fica no mapa. url '' = este ESP32; outro ESP32 na rede: 'http://IP_DELE'.
   // profundidade: cm do sensor até o fundo VAZIO. Calibração: com o bueiro seco, use a "distância medida"
   // que aparece no painel. Altura da água = profundidade − distância medida.
+  // turbidez: volts do sensor de turbidez em água limpa (0% de turvação) e tampado (100%); entre os dois é linear.
+  // Medido em bancada em 28/10/2026 (ST100 em 3V3, OUT direto no pino 36):
+  //   água clara ............ 1,80 V →   0%
+  //   carvão assentando ..... 1,30 V →  30%
+  //   carvão misturado ...... 1,20 V →  36%
+  //   sensor tampado ........ 0,14 V → 100%  (0,14 V é o mínimo que o ADC do ESP32 lê)
+  // Recalibre 'limpa' com a água do próprio bueiro. ponytail: % relativa, não NTU — NTU exige amostras de turbidez conhecida.
+  // canal: qual dos ultrassons do ESP32 (0 = TRIG 33/ECHO 32, 1 = 23/22, 2 = 13/17 — ver sensor.ino).
   const SENSORES = [
-    { nome: 'Bueiro 1', lat: -22.62847, lng: -43.89821, url: '', profundidade: 15.5 },  // Praça Getúlio Vargas, centro de Piraí (RJ) — troque pelo ponto exato
+    { nome: 'Bueiro 1', lat: -22.62847, lng: -43.89821, url: '', canal: 0, profundidade: 15.5, turbidez: { limpa: 1.80, opaco: 0.14 } },  // Praça Getúlio Vargas, centro de Piraí (RJ) — troque pelo ponto exato
+    { nome: 'Bueiro 2', lat: -22.62700, lng: -43.89650, url: '', canal: 1, profundidade: 15.5 },  // pontos provisórios perto do Bueiro 1 — troque pelos reais
+    { nome: 'Bueiro 3', lat: -22.63000, lng: -43.89980, url: '', canal: 2, profundidade: 15.5 },
   ];
 
   // Cor do marcador pelo nível da água (% do bueiro cheio). Abaixo da primeira faixa fica a cor dela (seco = Normal);
@@ -237,6 +254,8 @@ const char PAGINA[] = R"html(<!doctype html>
     }
     return FAIXAS.at(-1).cor;
   }
+  // volts do sensor de turbidez → % de turvação (0 = água limpa, 100 = tampado), pela calibração do sensor
+  const turvacao = (s, v) => Math.min(100, Math.max(0, (s.turbidez.limpa - v) / (s.turbidez.limpa - s.turbidez.opaco) * 100));
   const faixaPara = pct => FAIXAS.reduce((perto, f) => Math.abs(f.pct - pct) < Math.abs(perto.pct - pct) ? f : perto);
   const posicao = pct => Math.min(100, Math.max(0, pct));  // legenda vai de 0 a 100%
   // distância medida (cm) → altura da água (cm, entre 0 e a profundidade) e % cheio
@@ -279,12 +298,13 @@ const char PAGINA[] = R"html(<!doctype html>
     return s < 2 ? 'agora' : s < 60 ? `há ${s} s` : s < 3600 ? `há ${Math.floor(s / 60)} min` : `há ${Math.floor(s / 3600)} h`;
   }
 
-  // eco/trig: nível do pino 32/33 com pull-up — 0 = algo puxando pra GND (o ECHO faz isso em repouso)
-  function diagnostico({ cm, eco, trig }) {
-    if (cm !== null) return '✓ Sensor funcionando: amarelo no 33 (TRIG) e verde no 32 (ECHO) estão certos';
-    if (eco === 0) return '◐ Pino 32 tem algo ligado (deve ser o ECHO ✓), mas o sensor não respondeu: confira o amarelo no 33 — ou o sensor precisa de 5V';
-    if (trig === 0) return '✗ O sinal do sensor está chegando no pino 33: parece que o verde (ECHO) está no 33 — troque o amarelo com o verde';
-    return '✗ Nada nos pinos 32 e 33: fios soltos ou sensor sem energia (vermelho no 3V3, preto no GND)';
+  // eco/trig: nível dos pinos do sensor com pull-up — 0 = algo puxando pra GND (o ECHO faz isso em repouso).
+  // pinoEco/pinoTrig vêm do /estado; firmware antigo não manda, aí vale o 32/33 de antes.
+  function diagnostico({ cm, eco, trig, pinoEco = 32, pinoTrig = 33 }) {
+    if (cm !== null) return `✓ Sensor funcionando: amarelo no ${pinoTrig} (TRIG) e verde no ${pinoEco} (ECHO) estão certos`;
+    if (eco === 0) return `◐ Pino ${pinoEco} tem algo ligado (deve ser o ECHO ✓), mas o sensor não respondeu: confira o amarelo no ${pinoTrig} — ou o sensor precisa de 5V`;
+    if (trig === 0) return `✗ O sinal do sensor está chegando no pino ${pinoTrig}: parece que o verde (ECHO) está no ${pinoTrig} — troque o amarelo com o verde`;
+    return `✗ Nada nos pinos ${pinoEco} e ${pinoTrig}: fios soltos ou sensor sem energia (vermelho no 3V3, preto no GND)`;
   }
 
   function registrar(s, msg) {
@@ -368,7 +388,7 @@ const char PAGINA[] = R"html(<!doctype html>
   // /historico não tem relógio: "idade" = segundos desde que o minuto mais novo fechou; o horário vem do relógio do navegador
   async function buscarHistorico(s) {
     try {
-      const { intervalo, idade, cm } = await (await fetch(`${s.url}/historico`, { signal: AbortSignal.timeout(5000) })).json();
+      const { intervalo, idade, cm } = await (await fetch(`${s.url}/historico?s=${s.canal ?? 0}`, { signal: AbortSignal.timeout(5000) })).json();
       const fim = Date.now() / 1000 - idade - intervalo / 2;  // meio do minuto mais novo
       s.hist24 = { t: cm.map((_, i) => fim - (cm.length - 1 - i) * intervalo), dist: cm, agua: cm.map(d => d === null ? null : nivel(s, d).agua) };
       s.eventos = eventos(s);
@@ -500,6 +520,8 @@ const char PAGINA[] = R"html(<!doctype html>
     mostrarLeitura(s);
     renderizar();
     buscarChuva(s);
+    mostrarInfo(s);
+    buscarInfo(s);
   }
 
   function mostrarLeitura(s) {  // parte do painel que muda a cada leitura
@@ -517,6 +539,9 @@ const char PAGINA[] = R"html(<!doctype html>
     const ponteiro = document.getElementById('ponteiro');
     ponteiro.hidden = !l;
     if (l) ponteiro.style.left = `${posicao(l.pct)}%`;
+    const v = s.turbidez ? s.estado?.turb ?? null : null, turv = v === null ? null : turvacao(s, v);
+    document.getElementById('turv').value = turv ?? 0;
+    texto('turv-txt', turv === null ? '–' : `${fmt(turv, 0)}% · ${fmt(v, 2)} V`);
     const y = 96.5 - (l ? l.pct : 0) / 100 * 86.5;  // corte: fundo em y=96.5, sensor em y=10
     document.getElementById('agua').setAttribute('y', y);
     document.getElementById('agua').setAttribute('height', 96.5 - y);
@@ -524,6 +549,7 @@ const char PAGINA[] = R"html(<!doctype html>
   }
 
   function atualizar(s, estado) {  // estado = resposta de /estado, ou null se o ESP32 não respondeu
+    if (estado?.t && estado.t === s.estado?.t) return;  // servidor.py: mesmo pacote LoRa da busca anterior (chega 1x/s)
     const cm = estado?.cm ?? null;  // distância medida
     s.estado = estado;
     s.validas.push(cm !== null);
@@ -567,6 +593,38 @@ const char PAGINA[] = R"html(<!doctype html>
       }
     }
     if (s === selecionado) texto('chuva', s.chuva.texto);
+  }
+
+  // Dados do próprio ESP32 (/info) na aba Diagnóstico: só do sensor selecionado, a cada 5 s
+  async function buscarInfo(s) {
+    try {
+      s.info = await (await fetch(`${s.url}/info`, { signal: AbortSignal.timeout(2000) })).json();
+    } catch {
+      s.info = null;  // offline, ou firmware antigo sem /info
+    }
+    if (s === selecionado) mostrarInfo(s);
+  }
+  const sinal = dbm => dbm >= -60 ? 'ótimo' : dbm >= -70 ? 'bom' : dbm >= -80 ? 'fraco' : 'muito fraco';
+  function mostrarInfo({ info: i }) {
+    const linhas = !i ? [['Estado', i === null ? 'sem resposta do /info' : 'carregando…']] : i.pacotesHora !== undefined ? [  // servidor.py: rádio LoRa
+      ['Último pacote', ha(Date.now() - i.ultimo * 1000)],
+      ['Sinal LoRa', `${i.rssi} dBm · SNR ${fmt(i.snr)} dB`],
+      ['Pacotes na última hora', `${i.pacotesHora} de 3600 (${fmt(i.pacotesHora / 36, 0)}%)`],
+    ] : [
+      ['Chip', `${i.chip} · ${i.mhz} MHz`],
+      ['IP', i.ip],
+      ['Wi-Fi', `${i.ssid} · ${i.rssi} dBm (${sinal(i.rssi)})`],
+      ['Ligado há', duracao(i.uptime)],
+      ['Memória livre', `${fmt(i.heap / 1024, 0)} de ${fmt(i.heapTotal / 1024, 0)} KB`],
+      ['MAC', i.mac],
+      ['Firmware', `compilado em ${i.firmware}`],
+    ];
+    document.getElementById('esp').replaceChildren(...linhas.flatMap(([rotulo, valor]) => {
+      const dt = document.createElement('dt'), dd = document.createElement('dd');
+      dt.textContent = rotulo;
+      dd.textContent = valor;
+      return [dt, dd];
+    }));
   }
 
   // Tabela dos sensores: clique no cabeçalho ordena, clique na linha seleciona e centraliza no mapa
@@ -614,7 +672,7 @@ const char PAGINA[] = R"html(<!doctype html>
     texto('d-dist', s.leitura ? `${fmt(s.leitura.cm)} cm` : '–');
     texto('d-ultima', ha(s.ultimaEm));
     texto('d-validas', v.length ? `${Math.round(v.filter(Boolean).length / v.length * 100)}% das últimas ${v.length}` : '–');
-    texto('d-pinos', s.estado ? `ECHO (32) = ${s.estado.eco} · TRIG (33) = ${s.estado.trig}` : '–');
+    texto('d-pinos', s.estado ? `ECHO (${s.estado.pinoEco ?? 32}) = ${s.estado.eco} · TRIG (${s.estado.pinoTrig ?? 33}) = ${s.estado.trig}` : '–');
 
     // Aba do navegador: título com os sensores em alerta, ícone na cor do maior nível; repete o bipe a cada 1 min
     const alertas = SENSORES.filter(s => s.alerta);
@@ -662,7 +720,7 @@ const char PAGINA[] = R"html(<!doctype html>
 
   async function buscar(s) {
     try {
-      atualizar(s, await (await fetch(`${s.url}/estado`, { signal: AbortSignal.timeout(2000) })).json());
+      atualizar(s, await (await fetch(`${s.url}/estado?s=${s.canal ?? 0}`, { signal: AbortSignal.timeout(2000) })).json());
     } catch {
       atualizar(s, null);
     }
@@ -687,6 +745,7 @@ const char PAGINA[] = R"html(<!doctype html>
   setInterval(() => SENSORES.forEach(buscarHistorico), 60e3);  // um ponto novo por minuto
   setInterval(renderizar, 1000);
   setInterval(() => buscarChuva(selecionado), 60e3);
+  setInterval(() => buscarInfo(selecionado), 5000);
 </script>
 </body>
 </html>

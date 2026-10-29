@@ -2,6 +2,7 @@
 # leituras perdidas) e um /historico de 24 h. Uso: python3 sensor/preview.py [--sensores N]
 # e abra http://localhost:8000. --sensores N põe N sensores falsos a mais no mapa (só na prévia).
 import argparse, json, math, random, re, time
+from urllib.parse import parse_qs, urlsplit
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -26,7 +27,7 @@ def distancia(n, t, rapida=True):
 
 def estado(n):
     cm = None if random.random() < 0.03 else distancia(n, time.time())
-    return {'cm': cm, 'eco': 0, 'trig': 1}
+    return {'cm': cm, 'turb': round(1.5 + 0.3 * math.sin(time.time() / 20 + n) + random.gauss(0, 0.01), 2), 'eco': 0, 'trig': 1}
 
 
 def historico(n):  # como se o ESP32 estivesse ligado há 24 h; ~1% dos minutos sem leitura
@@ -36,14 +37,27 @@ def historico(n):  # como se o ESP32 estivesse ligado há 24 h; ~1% dos minutos 
     return {'intervalo': 60, 'idade': int(idade), 'cm': cm}
 
 
+INICIO = time.time()
+
+
+def info(n):
+    return {'chip': 'ESP32-D0WDQ6 v1.1', 'mhz': 240, 'ip': f'192.168.0.{100 + n}', 'mac': f'24:0A:C4:00:00:{n:02X}',
+            'ssid': 'Prévia', 'rssi': random.randint(-75, -55), 'uptime': int(time.time() - INICIO) + 3600,
+            'heap': random.randint(200_000, 210_000), 'heapTotal': 327_680, 'firmware': 'prévia'}
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path == '/':
+        url = urlsplit(self.path)
+        if url.path == '/':
             corpo, tipo = pagina(self.server.extras).encode(), 'text/html; charset=utf-8'  # relê a cada F5
-        elif self.path.endswith(('/estado', '/historico')):
-            prefixo, _, rota = self.path.rpartition('/')  # '/s3/estado' → sensor 3; '/estado' → 0
-            n = int(prefixo[2:]) if prefixo.startswith('/s') else 0
-            corpo, tipo = json.dumps((estado if rota == 'estado' else historico)(n)).encode(), 'application/json'
+        elif url.path == '/maquete':
+            corpo, tipo = Path(__file__).with_name('maquete.html').read_bytes(), 'text/html; charset=utf-8'
+        elif url.path.endswith(('/estado', '/historico', '/info')):
+            # '/s3/estado' → sensor falso 3; '/estado?s=1' → canal 1 do ESP32; os dois somam pra variar a simulação
+            prefixo, _, rota = url.path.rpartition('/')
+            n = (int(prefixo[2:]) if prefixo.startswith('/s') else 0) + int(parse_qs(url.query).get('s', ['0'])[0])
+            corpo, tipo = json.dumps({'estado': estado, 'historico': historico, 'info': info}[rota](n)).encode(), 'application/json'
         else:
             return self.send_error(404)
         self.send_response(200)

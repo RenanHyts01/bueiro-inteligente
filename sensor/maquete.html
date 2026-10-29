@@ -1,0 +1,154 @@
+<!doctype html>
+<!-- Maquete: corte lateral com os 3 bueiros na rua e o córrego passando por baixo. A água sobe/desce em cada bueiro
+     pela altura que o sensor dele mede (/estado?s=canal, mesma rota do painel) e o córrego liga os 3 níveis.
+     Servida em /maquete pelo servidor.py e pelo preview.py. -->
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maquete do Córrego</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: light; --surface: #fcfcfb; --text: #0b0b0b; --muted: #52514e; --grid: #e6e5e0; --sem-leitura: #8a8984;
+          --terra: #c9b79c; --rua: #4a4a47; --vazio: #efece6; --agua: #2a78d6; --sensor: #1f5fae; }
+  @media (prefers-color-scheme: dark) {
+    :root { color-scheme: dark; --surface: #1a1a19; --text: #ffffff; --muted: #c3c2b7; --grid: #33332f; --sem-leitura: #6f6e69;
+            --terra: #4b4236; --rua: #2b2b29; --vazio: #22211f; --agua: #3987e5; --sensor: #8fb8ee; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px system-ui, sans-serif; background: var(--surface); color: var(--text); }
+  header { padding: 10px 16px; border-bottom: 1px solid var(--grid); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  h1 { font-size: 18px; margin: 0; }
+  a { color: inherit; font-size: 14px; white-space: nowrap; }
+  main { max-width: 1100px; margin: 0 auto; padding: 16px; }
+  #cartoes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center; }
+  .cartao span { display: block; font-size: 13px; color: var(--muted); }
+  .cartao strong { display: block; font-size: clamp(22px, 5vw, 36px); font-variant-numeric: tabular-nums; }
+  .status { display: inline-flex; align-items: center; gap: 4px 6px; font-size: clamp(12px, 3.4vw, 14px); font-weight: 600; white-space: nowrap; }
+  .status::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: var(--cor, var(--sem-leitura)); }
+  svg { display: block; width: 100%; height: auto; }
+  .nota { font-size: 13px; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Maquete · córrego sob os bueiros</h1>
+  <a href="/">← Painel</a>
+</header>
+<main>
+  <div id="cartoes"></div>
+  <!-- y: 145 = face do sensor (distância 0), 470 = fundo do córrego (distância = profundidade).
+       O teto do córrego (243) fica em 70% da profundidade, onde começa Atenção: acima disso a água sobe pelo bueiro. -->
+  <svg viewBox="0 90 1000 410" role="img" aria-label="Corte da maquete: três bueiros e o córrego por baixo">
+    <defs>
+      <clipPath id="cavidade">
+        <rect x="0" y="243" width="1000" height="227"/>
+        <rect x="122" y="120" width="90" height="130"/>
+        <rect x="455" y="120" width="90" height="130"/>
+        <rect x="788" y="120" width="90" height="130"/>
+      </clipPath>
+      <pattern id="grelha" width="12" height="10" patternUnits="userSpaceOnUse"><rect width="7" height="10" fill="var(--rua)"/></pattern>
+    </defs>
+    <rect x="0" y="120" width="1000" height="380" fill="var(--terra)"/>
+    <rect x="0" y="104" width="1000" height="16" fill="var(--rua)"/>
+    <g clip-path="url(#cavidade)">
+      <rect x="0" y="0" width="1000" height="500" fill="var(--vazio)"/>
+      <path id="agua" fill="var(--agua)" fill-opacity="0.75"/>
+    </g>
+    <g id="bueiros"></g>
+  </svg>
+  <p class="nota">Cada sensor mede a distância até a água; altura = profundidade − distância. Entre os bueiros o nível do córrego é interpolado.</p>
+</main>
+
+<script>
+  // Igual ao SENSORES/FAIXAS de pagina.h: se mudar a profundidade (calibração) lá, mude aqui.
+  // ponytail: cópia de 3 números; extraia pra um /config se a lista começar a divergir.
+  const SENSORES = [
+    { nome: 'Bueiro 1', canal: 0, profundidade: 15.5, x: 167 },
+    { nome: 'Bueiro 2', canal: 1, profundidade: 15.5, x: 500 },
+    { nome: 'Bueiro 3', canal: 2, profundidade: 15.5, x: 833 },
+  ];
+  const FAIXAS = [
+    { pct: 60,  cor: '#0ca30c', rotulo: 'Normal' },
+    { pct: 80,  cor: '#fab219', rotulo: 'Atenção' },
+    { pct: 100, cor: '#d03b3b', rotulo: 'Crítico' },
+  ];
+  const Y_SENSOR = 145, Y_FUNDO = 470, SEGURA_MS = 3000;  // LoRa manda 1 pacote/s: segura 3 s se um eco se perder
+
+  const fmt = (v, casas = 1) => v.toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas });
+  const faixaPara = pct => FAIXAS.reduce((perto, f) => Math.abs(f.pct - pct) < Math.abs(perto.pct - pct) ? f : perto);
+  const yDa = (s, agua) => Y_FUNDO - agua / s.profundidade * (Y_FUNDO - Y_SENSOR);
+  const NS = 'http://www.w3.org/2000/svg';
+  const el = (pai, tag, attrs) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return pai.appendChild(e); };
+
+  const cartoes = document.getElementById('cartoes'), bueiros = document.getElementById('bueiros'), agua = document.getElementById('agua');
+  for (const s of SENSORES) {
+    s.cartao = cartoes.appendChild(document.createElement('div'));
+    s.cartao.className = 'cartao';
+    s.cartao.innerHTML = `<span>${s.nome}</span><strong>–</strong><div class="status">sem leitura</div>`;
+    el(bueiros, 'rect', { x: s.x - 60, y: 100, width: 120, height: 8, fill: 'url(#grelha)' });  // grelha na rua
+    s.feixe = el(bueiros, 'line', { x1: s.x, x2: s.x, y1: Y_SENSOR, stroke: 'var(--sensor)', 'stroke-width': 2, 'stroke-dasharray': '4 5' });
+    s.sensor = el(bueiros, 'g', { fill: 'var(--sensor)' });  // HC-SR04 visto de lado: placa e os 2 cilindros
+    el(s.sensor, 'rect', { x: s.x - 22, y: 124, width: 44, height: 12, rx: 2 });
+    el(s.sensor, 'rect', { x: s.x - 18, y: 136, width: 14, height: 9 });
+    el(s.sensor, 'rect', { x: s.x + 4, y: 136, width: 14, height: 9 });
+    s.y = null;  // y desenhado; anda até o alvo aos poucos pra não pular
+  }
+
+  function atualizar(s, estado) {
+    if (estado?.cm != null) {
+      const agua = Math.min(s.profundidade, Math.max(0, s.profundidade - estado.cm)), pct = agua / s.profundidade * 100;
+      s.leitura = { cm: estado.cm, agua, pct, faixa: faixaPara(pct), em: Date.now() };
+    } else if (!estado || Date.now() - (s.leitura?.em ?? 0) > SEGURA_MS) {
+      s.leitura = null;
+    }
+    const l = s.leitura, [, valor, status] = s.cartao.children;
+    valor.textContent = l ? `${fmt(l.agua)} cm` : '–';
+    status.textContent = l ? `${fmt(l.pct, 0)}% · ${l.faixa.rotulo}` : estado ? 'sem leitura' : 'offline';
+    status.style.setProperty('--cor', l ? l.faixa.cor : 'var(--sem-leitura)');
+    s.sensor.setAttribute('fill', estado ? 'var(--sensor)' : 'var(--sem-leitura)');
+  }
+
+  async function buscar(s) {
+    try {
+      atualizar(s, await (await fetch(`/estado?s=${s.canal}`, { signal: AbortSignal.timeout(2000) })).json());
+    } catch {
+      atualizar(s, null);
+    }
+    setTimeout(() => buscar(s), 250);
+  }
+
+  // Superfície do córrego: plana em cima de cada bueiro e curva (cosseno) entre um e outro; sensor sem leitura fica de fora.
+  function superficie(pontos, x) {
+    if (x <= pontos[0].x) return pontos[0].y;
+    for (let i = 1; i < pontos.length; i++) {
+      const a = pontos[i - 1], b = pontos[i];
+      if (x <= b.x) { const mu = (1 - Math.cos((x - a.x) / (b.x - a.x) * Math.PI)) / 2; return a.y + (b.y - a.y) * mu; }
+    }
+    return pontos.at(-1).y;
+  }
+
+  function desenhar(t) {
+    for (const s of SENSORES) {
+      const alvo = s.leitura ? yDa(s, s.leitura.agua) : null;
+      s.y = alvo === null ? null : s.y === null ? alvo : s.y + (alvo - s.y) * 0.08;
+    }
+    const pontos = SENSORES.filter(s => s.y !== null);
+    if (!pontos.length) agua.removeAttribute('d');
+    else {
+      let d = '';
+      for (let x = 0; x <= 1000; x += 8) d += `${d ? 'L' : 'M'}${x} ${(superficie(pontos, x) + 1.5 * Math.sin(x / 35 - t / 400)).toFixed(1)}`;
+      agua.setAttribute('d', `${d}L1000 500L0 500Z`);
+    }
+    for (const s of SENSORES) {
+      s.feixe.setAttribute('visibility', s.y === null ? 'hidden' : 'visible');
+      if (s.y !== null) s.feixe.setAttribute('y2', s.y);
+    }
+    requestAnimationFrame(desenhar);
+  }
+
+  SENSORES.forEach(buscar);
+  requestAnimationFrame(desenhar);
+</script>
+</body>
+</html>

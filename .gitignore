@@ -1,2 +1,4 @@
 sensor/secrets.h
 .DS_Store
+gateway/secrets.h
+__pycache__/

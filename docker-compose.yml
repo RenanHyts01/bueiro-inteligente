@@ -1,0 +1,34 @@
+# Postgres + servidor do painel (sensor/servidor.py). Subir: docker compose up -d --build → http://localhost:8080
+# Os dados ficam no volume "dados" (sobrevivem a down/up; só somem com docker compose down -v).
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: bueiro
+      POSTGRES_PASSWORD: bueiro  # ponytail: senha de desenvolvimento; o banco só escuta em 127.0.0.1
+      POSTGRES_DB: bueiro
+    volumes: [dados:/var/lib/postgresql/data]
+    ports: ["127.0.0.1:5432:5432"]  # psql/DBeaver no próprio computador
+    healthcheck:
+      test: pg_isready -U bueiro
+      interval: 2s
+    restart: unless-stopped
+
+  servidor:
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM python:3.13-slim
+        RUN pip install --no-cache-dir "psycopg[binary]>=3.2,<4"
+    command: python -u sensor/servidor.py
+    working_dir: /app
+    volumes: ["./:/app:ro"]  # lê pagina.h do disco: editou, é só dar F5
+    environment:
+      DATABASE_URL: postgresql://bueiro:bueiro@db/bueiro
+    ports: ["8080:8080"]  # aberto na rede local: o gateway LoRa manda os pacotes pra cá
+    depends_on:
+      db: { condition: service_healthy }
+    restart: unless-stopped
+
+volumes:
+  dados:
