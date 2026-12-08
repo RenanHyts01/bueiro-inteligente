@@ -3,3 +3,4 @@ sensor/secrets.h
 gateway/secrets.h
 __pycache__/
 .env
+_backup*/

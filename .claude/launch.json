@@ -8,6 +8,12 @@
       "port": 8000
     },
     {
+      "name": "servidor-memoria",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["sensor/servidor_memoria.py"],
+      "port": 8080
+    },
+    {
       "name": "servidor",
       "runtimeExecutable": "docker",
       "runtimeArgs": ["compose", "up", "--build"],

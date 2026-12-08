@@ -11,7 +11,7 @@ CICLO_S = 180
 
 
 def pagina(extras):
-    html = re.search(r'R"html\((.*)\)html"', Path(__file__).with_name('pagina.h').read_text(), re.S).group(1)
+    html = re.search(r'R"html\((.*)\)html"', Path(__file__).with_name('pagina.h').read_text(encoding='utf-8'), re.S).group(1)
     falsos = ''.join(
         f"    {{ nome: 'Simulado {i}', lat: {-22.62847 + i * 0.004}, lng: {-43.89821 + i * 0.003}, url: '/s{i}', profundidade: {PROFUNDIDADE} }},\n"
         for i in range(2, extras + 2))
@@ -37,6 +37,21 @@ def historico(n):  # como se o ESP32 estivesse ligado há 24 h; ~1% dos minutos 
     return {'intervalo': 60, 'idade': int(idade), 'cm': cm}
 
 
+LIB = Path(__file__).with_name('lib')
+TIPOS = {'.js': 'text/javascript', '.css': 'text/css'}
+
+
+def lib_arquivo(caminho):
+    """'/lib/leaflet.js' → (bytes, tipo) da cópia local do Leaflet/uPlot, ou None. Só nomes da pasta lib, sem subpastas."""
+    if not caminho.startswith('/lib/'):
+        return None
+    nome = caminho[5:]
+    arq = LIB / nome
+    if '/' in nome or '\\' in nome or nome.startswith('.') or arq.suffix not in TIPOS or not arq.is_file():
+        return None
+    return arq.read_bytes(), TIPOS[arq.suffix] + '; charset=utf-8'
+
+
 INICIO = time.time()
 
 
@@ -46,6 +61,17 @@ def info(n):
             'heap': random.randint(200_000, 210_000), 'heapTotal': 327_680, 'firmware': 'prévia'}
 
 
+def pinos():  # varredura falsa (abas Pinos e ESP32): o 12 alterna solto/3V3 a cada 4 s, como um jumper encostando
+    t = int(time.time())
+    lidos = {p: {'mv': 142, 'est': None} for p in (36, 38, 39, 34)}
+    lidos[37] = {'mv': 1328, 'est': None}
+    lidos.update({p: {'mv': None, 'est': 'S'} for p in (32, 33, 25, 2, 22, 23, 17)})
+    lidos[12] = {'mv': 3150, 'est': 'A'} if t // 4 % 2 else {'mv': None, 'est': 'S'}
+    lidos[13] = {'mv': 450, 'est': 'B'}
+    lidos[0] = {'mv': 3117, 'est': 'A'}
+    return {'t': t, 'pinos': lidos, 'rssi': -87, 'snr': 9.5}
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlsplit(self.path)
@@ -53,6 +79,10 @@ class Handler(BaseHTTPRequestHandler):
             corpo, tipo = pagina(self.server.extras).encode(), 'text/html; charset=utf-8'  # relê a cada F5
         elif url.path == '/maquete':
             corpo, tipo = Path(__file__).with_name('maquete.html').read_bytes(), 'text/html; charset=utf-8'
+        elif lib_arquivo(url.path):
+            corpo, tipo = lib_arquivo(url.path)
+        elif url.path == '/pinos':
+            corpo, tipo = json.dumps(pinos()).encode(), 'application/json'
         elif url.path.endswith(('/estado', '/historico', '/info')):
             # '/s3/estado' → sensor falso 3; '/estado?s=1' → canal 1 do ESP32; os dois somam pra variar a simulação
             prefixo, _, rota = url.path.rpartition('/')

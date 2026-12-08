@@ -1,0 +1,37 @@
+{
+  // F5 no VS Code: escolha uma configuração na aba "Run and Debug" (Ctrl+Shift+D).
+  // Requer a extensão "Python" (ms-python.python). Para parar: Shift+F5.
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Prévia do painel (dados simulados)",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/sensor/preview.py",
+      "cwd": "${workspaceFolder}",
+      "args": [],
+      "env": { "PYTHONUTF8": "1" },
+      "console": "integratedTerminal",
+      "serverReadyAction": {
+        "pattern": "Abra (http://localhost:[0-9]+)",
+        "uriFormat": "http://127.0.0.1:8000",
+        "action": "openExternally"
+      }
+    },
+    {
+      "name": "Prévia com 3 sensores extras",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/sensor/preview.py",
+      "cwd": "${workspaceFolder}",
+      "args": ["--sensores", "3"],
+      "env": { "PYTHONUTF8": "1" },
+      "console": "integratedTerminal",
+      "serverReadyAction": {
+        "pattern": "Abra (http://localhost:[0-9]+)",
+        "uriFormat": "http://127.0.0.1:8000",
+        "action": "openExternally"
+      }
+    }
+  ]
+}

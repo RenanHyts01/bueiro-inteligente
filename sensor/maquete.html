@@ -73,6 +73,8 @@
     { pct: 80,  cor: '#fab219', rotulo: 'Atenção' },
     { pct: 100, cor: '#d03b3b', rotulo: 'Crítico' },
   ];
+  const ZONA_CEGA_CM = 3;  // igual a pagina.h: 100% = água a 3 cm do sensor (mais perto o HC-SR04 não mede)
+  for (const s of SENSORES) s.cheio = s.profundidade - ZONA_CEGA_CM;
   const Y_SENSOR = 145, Y_FUNDO = 470, SEGURA_MS = 3000;  // LoRa manda 1 pacote/s: segura 3 s se um eco se perder
 
   const fmt = (v, casas = 1) => v.toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas });
@@ -85,7 +87,7 @@
   for (const s of SENSORES) {
     s.cartao = cartoes.appendChild(document.createElement('div'));
     s.cartao.className = 'cartao';
-    s.cartao.innerHTML = `<span>${s.nome}</span><strong>–</strong><div class="status">sem leitura</div>`;
+    s.cartao.innerHTML = `<span>${s.nome}</span><strong>0,0 cm</strong><div class="status">0% · sem leitura</div>`;
     el(bueiros, 'rect', { x: s.x - 60, y: 100, width: 120, height: 8, fill: 'url(#grelha)' });  // grelha na rua
     s.feixe = el(bueiros, 'line', { x1: s.x, x2: s.x, y1: Y_SENSOR, stroke: 'var(--sensor)', 'stroke-width': 2, 'stroke-dasharray': '4 5' });
     s.sensor = el(bueiros, 'g', { fill: 'var(--sensor)' });  // HC-SR04 visto de lado: placa e os 2 cilindros
@@ -96,15 +98,20 @@
   }
 
   function atualizar(s, estado) {
-    if (estado?.cm != null) {
-      const agua = Math.min(s.profundidade, Math.max(0, s.profundidade - estado.cm)), pct = agua / s.profundidade * 100;
-      s.leitura = { cm: estado.cm, agua, pct, faixa: faixaPara(pct), em: Date.now() };
+    // igual a pagina.h: sem eco logo depois de uma leitura a até 5 cm = água colada no sensor = 100%
+    const medida = estado?.cm ?? null;
+    const encostou = medida === null && !!estado && (s.ultimaCm ?? Infinity) <= ZONA_CEGA_CM + 2;
+    if (medida !== null) s.ultimaCm = medida; else if (!estado) s.ultimaCm = null;
+    const cm = encostou ? ZONA_CEGA_CM : medida;
+    if (cm !== null) {
+      const agua = Math.min(s.cheio, Math.max(0, s.profundidade - cm)), pct = agua / s.cheio * 100;
+      s.leitura = { cm, agua, pct, faixa: faixaPara(pct), em: Date.now() };
     } else if (!estado || Date.now() - (s.leitura?.em ?? 0) > SEGURA_MS) {
       s.leitura = null;
     }
     const l = s.leitura, [, valor, status] = s.cartao.children;
-    valor.textContent = l ? `${fmt(l.agua)} cm` : '–';
-    status.textContent = l ? `${fmt(l.pct, 0)}% · ${l.faixa.rotulo}` : estado ? 'sem leitura' : 'offline';
+    valor.textContent = `${fmt(l ? l.agua : 0)} cm`;  // sem leitura mostra 0, igual ao painel
+    status.textContent = l ? `${fmt(l.pct, 0)}% · ${l.faixa.rotulo}` : estado ? '0% · sem leitura' : '0% · offline';
     status.style.setProperty('--cor', l ? l.faixa.cor : 'var(--sem-leitura)');
     s.sensor.setAttribute('fill', estado ? 'var(--sensor)' : 'var(--sem-leitura)');
   }

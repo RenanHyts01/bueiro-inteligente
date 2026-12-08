@@ -15,6 +15,11 @@ const char PAGINA[] = R"html(<!doctype html>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/uplot@1.6.32/dist/uPlot.min.css" integrity="sha256-32MMao1vjur/JktQ9zzlsRT2Rv/ZoLt08EmwoAE1+gQ=" crossorigin="anonymous">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js" integrity="sha512-puJW3E/qXDqYp9IfhAI54BJEaWIfloJ7JWs7OeD5i6ruC9JZL1gERT1wjtwXFlh7CjE7ZJ+/vcRZRkIYIb6p4g==" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/uplot@1.6.32/dist/uPlot.iife.min.js" integrity="sha256-GcjUxq2Ikpp59K5J1vcWFWbf0Lo9FcxJXpdPeH63jx8=" crossorigin="anonymous"></script>
+<script>
+  // Sem internet (CDN fora): usa as cópias locais em sensor/lib, servidas pelo servidor.py e pelo preview.py em /lib/
+  if (!window.L) document.write('<link rel="stylesheet" href="/lib/leaflet.css"><script src="/lib/leaflet.js"><\/script>');
+  if (!window.uPlot) document.write('<link rel="stylesheet" href="/lib/uPlot.min.css"><script src="/lib/uPlot.iife.min.js"><\/script>');
+</script>
 <style>
   :root { color-scheme: light; --surface: #fcfcfb; --text: #0b0b0b; --muted: #52514e; --grid: #e6e5e0; --series: #2a78d6; --sem-leitura: #8a8984; }
   @media (prefers-color-scheme: dark) {
@@ -88,9 +93,31 @@ const char PAGINA[] = R"html(<!doctype html>
   #eventos { margin: 8px 0 0; padding: 0; list-style: none; font-size: 14px; font-variant-numeric: tabular-nums; }
   #eventos li { padding: 6px 0; border-bottom: 1px solid var(--grid); }
   #eventos .ponto { font-weight: 600; }
-  #log { margin: 8px 0 0; padding: 0; list-style: none; font: 13px ui-monospace, monospace; }
-  #log li { padding: 4px 0; border-bottom: 1px solid var(--grid); }
-  #log li:first-child { font-weight: 600; }
+  #log, #pl-log { margin: 8px 0 0; padding: 0; list-style: none; font: 13px ui-monospace, monospace; }
+  #log li, #pl-log li { padding: 4px 0; border-bottom: 1px solid var(--grid); }
+  #log li:first-child, #pl-log li:first-child { font-weight: 600; }
+  #pinos { overflow-x: auto; }
+  #pinos th, #pinos td { padding: 4px 8px; position: static; }
+  #pinos td:last-child { white-space: normal; }
+  #pinos .fora td { color: var(--muted); }
+  /* Aba ESP32: a placa vista de cima, USB pra baixo; fileira 3 (junto do USB) embaixo */
+  .placa { --pino-3v3: #b93a2b; --pino-gnd: #2457a0; --mudou: #e0a100; display: grid; grid-template-columns: 1fr 36px 1fr; gap: 6px; margin-top: 12px; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .placa ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column-reverse; gap: 2px; }
+  .placa li { display: flex; align-items: center; gap: 6px; height: 24px; }
+  #pl-prg li { justify-content: flex-end; }
+  .placa small { color: var(--muted); }
+  .placa b { min-width: 26px; text-align: center; }
+  .placa .v { min-width: 84px; padding: 2px 6px; border: 1px solid var(--grid); border-radius: 4px; text-align: center; white-space: nowrap;
+    background: linear-gradient(90deg, color-mix(in oklch, var(--series) 30%, transparent) var(--nivel, 0%), transparent 0); }
+  .placa .v:empty { visibility: hidden; }
+  .placa .A .v { background: var(--pino-3v3); border-color: var(--pino-3v3); color: #fff; }
+  .placa .B .v { background: var(--pino-gnd); border-color: var(--pino-gnd); color: #fff; }
+  .placa .fora { color: var(--muted); }
+  .placa .fora .v { border-style: dashed; }
+  .placa .mudou .v { outline: 2px solid var(--mudou); outline-offset: 1px; }
+  .placa .pcb { display: flex; flex-direction: column; justify-content: space-between; align-items: center; padding: 6px 0; border-radius: 4px;
+    background: var(--grid); color: var(--muted); font-size: 11px; }
+  .placa .pcb span { writing-mode: vertical-rl; }
 
   table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
   th, td { text-align: left; padding: 8px 16px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
@@ -141,6 +168,8 @@ const char PAGINA[] = R"html(<!doctype html>
     <div role="tablist">
       <button role="tab" id="aba-op" aria-selected="true" aria-controls="op">Operação</button>
       <button role="tab" id="aba-diag" aria-selected="false" aria-controls="diag">Diagnóstico</button>
+      <button role="tab" id="aba-pinos" aria-selected="false" aria-controls="pinos">Pinos</button>
+      <button role="tab" id="aba-placa" aria-selected="false" aria-controls="placa">ESP32</button>
     </div>
     <div id="op" role="tabpanel" aria-labelledby="aba-op">
       <div class="leitura">
@@ -194,6 +223,23 @@ const char PAGINA[] = R"html(<!doctype html>
       <h3>Ligação dos fios</h3>
       <ul id="log"></ul>
     </div>
+    <div id="pinos" role="tabpanel" aria-labelledby="aba-pinos" hidden>
+      <p id="p-estado" class="linha">Carregando…</p>
+      <table>
+        <thead><tr><th>Furo</th><th>Pino</th><th>Uso</th><th>O que chega</th></tr></thead>
+        <tbody id="p-linhas"></tbody>
+      </table>
+    </div>
+    <div id="placa" role="tabpanel" aria-labelledby="aba-placa" hidden>
+      <p id="pl-estado" class="linha">Carregando…</p>
+      <div class="placa">
+        <ol id="pl-prg" aria-label="Lado PRG (furos A)"></ol>
+        <div class="pcb" aria-hidden="true"><span>Heltec V2</span><span>USB</span></div>
+        <ol id="pl-rst" aria-label="Lado RST (furos J)"></ol>
+      </div>
+      <h3 class="secao">O que mudou</h3>
+      <ul id="pl-log"></ul>
+    </div>
   </section>
   <section id="lista" aria-label="Sensores">
     <table>
@@ -226,6 +272,14 @@ const char PAGINA[] = R"html(<!doctype html>
     { nome: 'Bueiro 2', lat: -22.62700, lng: -43.89650, url: '', canal: 1, profundidade: 15.5 },  // pontos provisórios perto do Bueiro 1 — troque pelos reais
     { nome: 'Bueiro 3', lat: -22.63000, lng: -43.89980, url: '', canal: 2, profundidade: 15.5 },
   ];
+  // Zona cega do HC-SR04: mais perto que isso o eco volta antes de o sensor escutar e ele não mede (encostado = sem eco).
+  // Em bancada, em 07/12/2026, a menor distância lida foi 2,2 cm e as leituras próximas ficaram de 3,0 cm para cima.
+  // Por isso 100% = água a ZONA_CEGA_CM do sensor, e não encostada nele. cheio = cm de água com o bueiro 100% cheio.
+  const ZONA_CEGA_CM = 3;
+  for (const s of SENSORES) s.cheio = s.profundidade - ZONA_CEGA_CM;
+  // Sem eco logo depois de uma leitura a até PERTO_CM: a água entrou na zona cega (colada no sensor), então conta como
+  // 100% até voltar uma leitura válida. Sem eco vindo de longe continua "sem leitura" (fio solto, sensor torto etc.).
+  const PERTO_CM = ZONA_CEGA_CM + 2;
 
   // Cor do marcador pelo nível da água (% do bueiro cheio). Abaixo da primeira faixa fica a cor dela (seco = Normal);
   // entre duas faixas a cor faz uma transição. O rótulo é o da faixa mais perto: Normal até 70%, Atenção até 90%, depois Crítico.
@@ -258,10 +312,10 @@ const char PAGINA[] = R"html(<!doctype html>
   const turvacao = (s, v) => Math.min(100, Math.max(0, (s.turbidez.limpa - v) / (s.turbidez.limpa - s.turbidez.opaco) * 100));
   const faixaPara = pct => FAIXAS.reduce((perto, f) => Math.abs(f.pct - pct) < Math.abs(perto.pct - pct) ? f : perto);
   const posicao = pct => Math.min(100, Math.max(0, pct));  // legenda vai de 0 a 100%
-  // distância medida (cm) → altura da água (cm, entre 0 e a profundidade) e % cheio
+  // distância medida (cm) → altura da água (cm, entre 0 e o nível cheio) e % cheio
   function nivel(s, distancia) {
-    const agua = Math.min(s.profundidade, Math.max(0, s.profundidade - distancia));
-    return { agua, pct: agua / s.profundidade * 100 };
+    const agua = Math.min(s.cheio, Math.max(0, s.profundidade - distancia));
+    return { agua, pct: agua / s.cheio * 100 };
   }
   // Faixas do fundo do gráfico, em cm de água: cada uma vai até o meio do caminho pra vizinha (mesma regra do faixaPara)
   const faixasEmCm = prof => FAIXAS.map((f, i) => ({
@@ -286,7 +340,7 @@ const char PAGINA[] = R"html(<!doctype html>
   function tendencia(s) {
     if (s.taxa === null || !s.leitura) return null;
     if (Math.abs(s.taxa) < ESTAVEL_CM_MIN) return { curta: '→ estável', longa: '→ Estável' };
-    const v = `${fmt(Math.abs(s.taxa))} cm/min`, min = (s.profundidade - s.leitura.agua) / s.taxa;
+    const v = `${fmt(Math.abs(s.taxa))} cm/min`, min = (s.cheio - s.leitura.agua) / s.taxa;
     return {
       curta: `${s.taxa > 0 ? '↑' : '↓'} ${v}`,
       longa: `${s.taxa > 0 ? '↑ Subindo' : '↓ Descendo'} ${v}${s.taxa > 0 && min <= 180 ? ` · cheio em ~${Math.ceil(min)} min` : ''}`,
@@ -406,7 +460,7 @@ const char PAGINA[] = R"html(<!doctype html>
     let atual = -1;
     t.forEach((tm, i) => {
       if (agua[i] === null) return;
-      const pct = agua[i] / s.profundidade * 100, nova = FAIXAS.indexOf(faixaPara(pct));
+      const pct = agua[i] / s.cheio * 100, nova = FAIXAS.indexOf(faixaPara(pct));
       const limite = atual > 0 ? (FAIXAS[atual - 1].pct + FAIXAS[atual].pct) / 2 : 0;
       if (atual === -1 || nova > atual || (nova < atual && pct < limite - HISTERESE)) {
         atual = nova;
@@ -436,7 +490,7 @@ const char PAGINA[] = R"html(<!doctype html>
       if (!max || v > max.v) max = { v, t };
       if (!min || v < min.v) min = { v, t };
     });
-    const ponto = p => `${fmt(p.v)} cm (${fmt(p.v / s.profundidade * 100, 0)}%) às ${hhmm(p.t)}`;
+    const ponto = p => `${fmt(p.v)} cm (${fmt(p.v / s.cheio * 100, 0)}%) às ${hhmm(p.t)}`;
     texto('extremos', max ? `Máximo ${ponto(max)} · mínimo ${ponto(min)}` : 'Sem leituras desde a meia-noite');
 
     const partes = FAIXAS.slice(1).map(f => {
@@ -472,7 +526,7 @@ const char PAGINA[] = R"html(<!doctype html>
     ctx.font = `${11 * dpr}px system-ui, sans-serif`;
     ctx.textBaseline = 'top';
     ctx.textAlign = 'left';  // o uPlot deixa 'right' dos rótulos do eixo
-    for (const f of faixasEmCm(selecionado.profundidade)) {
+    for (const f of faixasEmCm(selecionado.cheio)) {
       const topo = u.valToPos(f.ate, 'y', true), base = u.valToPos(f.de, 'y', true);
       ctx.globalAlpha = 0.12;
       ctx.fillStyle = f.cor;
@@ -491,7 +545,7 @@ const char PAGINA[] = R"html(<!doctype html>
       height: alturaGrafico(),
       scales: {
         x: { time: true, range: () => { const agora = Date.now() / 1000; return [agora - periodo, agora]; } },
-        y: { range: () => [0, selecionado.profundidade] },
+        y: { range: () => [0, selecionado.cheio] },
       },
       series: [
         { label: 'Horário', value: (u, v) => v == null ? '–' : hora(v) },
@@ -528,8 +582,9 @@ const char PAGINA[] = R"html(<!doctype html>
     const l = s.leitura;
     const caixa = document.querySelector('.leitura');
     if (l) caixa.style.setProperty('--cor', corPara(l.pct)); else caixa.style.removeProperty('--cor');
-    texto('valor', l ? `${fmt(l.agua)} cm` : '–');
-    texto('detalhe', l ? `de água · ${fmt(l.pct, 0)}% cheio · distância medida ${fmt(l.cm)} cm` : '');
+    texto('valor', `${fmt(l ? l.agua : 0)} cm`);  // sem leitura mostra 0
+    texto('detalhe', !l ? 'de água · 0% cheio · sem leitura do sensor'
+      : `de água · ${fmt(l.pct, 0)}% cheio · ${l.encostou ? `água colada no sensor (a menos de ${fmt(ZONA_CEGA_CM)} cm)` : `distância medida ${fmt(l.cm)} cm`}`);
     const rotulo = document.getElementById('rotulo');
     const t = s.estado === undefined ? 'Conectando…' : !s.estado ? 'ESP32 offline' : l ? l.faixa.rotulo : 'Sensor sem leitura';
     if (rotulo.textContent !== t && performance.now() - rotuloEm > 2000) {  // aria-live: no máx. 1 anúncio a cada 2 s
@@ -541,7 +596,7 @@ const char PAGINA[] = R"html(<!doctype html>
     if (l) ponteiro.style.left = `${posicao(l.pct)}%`;
     const v = s.turbidez ? s.estado?.turb ?? null : null, turv = v === null ? null : turvacao(s, v);
     document.getElementById('turv').value = turv ?? 0;
-    texto('turv-txt', turv === null ? '–' : `${fmt(turv, 0)}% · ${fmt(v, 2)} V`);
+    texto('turv-txt', turv === null ? '0%' : `${fmt(turv, 0)}% · ${fmt(v, 2)} V`);
     const y = 96.5 - (l ? l.pct : 0) / 100 * 86.5;  // corte: fundo em y=96.5, sensor em y=10
     document.getElementById('agua').setAttribute('y', y);
     document.getElementById('agua').setAttribute('height', 96.5 - y);
@@ -550,21 +605,25 @@ const char PAGINA[] = R"html(<!doctype html>
 
   function atualizar(s, estado) {  // estado = resposta de /estado, ou null se o ESP32 não respondeu
     if (estado?.t && estado.t === s.estado?.t) return;  // servidor.py: mesmo pacote LoRa da busca anterior (chega 1x/s)
-    const cm = estado?.cm ?? null;  // distância medida
+    const medida = estado?.cm ?? null;  // distância medida
+    const encostou = medida === null && !!estado && (s.ultimaCm ?? Infinity) <= PERTO_CM;
+    if (medida !== null) s.ultimaCm = medida; else if (!estado) s.ultimaCm = null;
+    const cm = encostou ? ZONA_CEGA_CM : medida;  // água na zona cega = 100% (veja PERTO_CM)
     s.estado = estado;
-    s.validas.push(cm !== null);
+    s.validas.push(medida !== null);
     if (s.validas.length > 100) s.validas.shift();
-    registrar(s, estado ? diagnostico(estado) : '✗ ESP32 não respondeu');
+    registrar(s, encostou ? '▲ Sem eco com a água colada no sensor (zona cega): contando como 100% cheio'
+      : estado ? diagnostico(estado) : '✗ ESP32 não respondeu');
 
     if (cm === null) {
       if (Date.now() - (s.ultimaEm ?? 0) > 1000) s.leitura = null;  // eco perdido de vez em quando: segura a última leitura por 1 s
     } else {
       const { agua, pct } = nivel(s, cm);
-      s.leitura = { cm, agua, pct, faixa: faixaPara(pct) };
+      s.leitura = { cm, agua, pct, faixa: faixaPara(pct), encostou };
       s.ultimaEm = Date.now();
       s.hist.t.push(Date.now() / 1000);
       s.hist.agua.push(agua);
-      s.hist.dist.push(cm);
+      s.hist.dist.push(medida);  // null quando é zona cega: o CSV não inventa uma distância que o sensor não mediu
       if (s.hist.t.length > MAX_PONTOS) for (const a of Object.values(s.hist)) a.shift();
       const antes = s.alerta;
       s.alerta = pct >= LIMITE_ALERTA - (antes ? HISTERESE : 0);
@@ -574,7 +633,7 @@ const char PAGINA[] = R"html(<!doctype html>
     const l = s.leitura, el = s.marcador.getElement();
     el.style.setProperty('--cor', l ? corPara(l.pct) : 'var(--sem-leitura)');
     el.classList.toggle('sem-dado', !l);
-    s.marcador.setTooltipContent(`${s.nome} · ${!estado ? 'offline' : !l ? 'sem leitura' : `${fmt(l.pct, 0)}% · ${l.faixa.rotulo}`}`);
+    s.marcador.setTooltipContent(`${s.nome} · ${!estado ? '0% · offline' : !l ? '0% · sem leitura' : `${fmt(l.pct, 0)}% · ${l.faixa.rotulo}`}`);
 
     if (s !== selecionado) return;
     mostrarLeitura(s);
@@ -627,6 +686,73 @@ const char PAGINA[] = R"html(<!doctype html>
     }));
   }
 
+  // Aba Pinos: o que o nó LoRa (Heltec V2) lê em cada pino, pela varredura do no_sensor.ino (pacote PI → /pinos).
+  // Ordem física dos pinos com o USB pra baixo: lado PRG no furo A, lado RST no furo J, fileira 3 a 20.
+  const LADO_PRG = [['GND'], ['3V3'], ['3V3'], [36, 'livre'], [37, 'livre'], [38, 'livre'], [39, 'livre'], [34, 'livre'],
+    [35, 'LoRa DIO1'], [32, 'ECHO Bueiro 1'], [33, 'TRIG Bueiro 3'], [25, 'LED da placa'], [26, 'LoRa DIO0'], [27, 'LoRa MOSI'],
+    [14, 'LoRa RST'], [12, 'livre'], [13, 'TRIG Bueiro 1'], [21, 'Vext (OLED)']];
+  const LADO_RST = [['GND'], ['5V'], ['Vext'], ['Vext'], ['RX', 'serial USB'], ['TX', 'serial USB'], ['RST'], [0, 'botão PRG'],
+    [22, 'ECHO Bueiro 2'], [19, 'LoRa MISO'], [23, 'TRIG Bueiro 2'], [18, 'LoRa NSS'], [5, 'LoRa SCK'], [15, 'OLED SCL'],
+    [2, 'livre'], [4, 'OLED SDA'], [17, 'ECHO Bueiro 3'], [16, 'OLED RST']];
+  const ESTADO_PINO = { A: 'preso em 3V3', B: 'preso em GND', S: 'solto' };  // A/B: algo ligado segura o pino; S: nada segura
+  // Aba ESP32: a mesma varredura desenhada como a placa, pra encostar um jumper em cada furo e ver qual pino reage.
+  // Pino que muda (estado, ou MUDOU_MV no ADC dos que só têm mV) fica destacado por 3 s e entra no log.
+  const MUDOU_MV = 150, CURTO = { A: '3V3', B: 'GND', S: 'solto' };
+  const FURO = Object.fromEntries([...LADO_PRG.map(([p], i) => [p, `A${i + 3}`]), ...LADO_RST.map(([p], i) => [p, `J${i + 3}`])]);
+  const valorPino = l => l.est === 'S' ? 'solto' : l.est ? CURTO[l.est] + (l.mv !== null ? ` ${l.mv} mV` : '') : `${l.mv} mV`;
+  let anterior = null;
+  const mudouEm = {}, mudancas = [];
+  async function buscarPinos() {
+    let r;
+    try {
+      r = await (await fetch(`${SENSORES[0].url}/pinos`, { signal: AbortSignal.timeout(2000) })).json();
+    } catch {
+      r = null;
+    }
+    if (r && anterior && r.t > anterior.t) {
+      for (const [pino, l] of Object.entries(r.pinos)) {
+        const a = anterior.pinos[pino];
+        if (!a || (l.est ? l.est === a.est : Math.abs(l.mv - a.mv) < MUDOU_MV)) continue;
+        mudouEm[pino] = Date.now();
+        mudancas.unshift(`${new Date(r.t * 1000).toLocaleTimeString('pt-BR')}  GPIO ${pino} (${FURO[pino]}): ${valorPino(a)} → ${valorPino(l)}`);
+      }
+      mudancas.splice(20);
+    }
+    if (r && !(anterior?.t > r.t)) anterior = r;
+    const sem = 'Sem varredura dos pinos (nó LoRa offline, ou gateway/firmware sem o pacote PI).', hora = r && new Date(r.t * 1000).toLocaleTimeString('pt-BR');
+    texto('p-estado', r ? `Varredura de ${hora} · LoRa ${r.rssi} dBm. `
+      + 'ECHO com sensor ligado deve dar “preso em GND”; “solto” = o fio não chega no pino ou o sensor está sem energia. 34–39 só têm mV.'
+      : sem);
+    texto('pl-estado', r ? `Varredura das ${hora} · LoRa ${r.rssi} dBm · nova a cada ~1 s. Encoste um jumper do GND (ou do 3V3) em cada furo: `
+      + 'o pino que reagir fica destacado e entra na lista. Nos TRIG (33, 23, 13) use só GND: são saída em LOW e 3V3 direto dá curto. '
+      + 'Tracejados (LoRa, OLED, serial) não são lidos.'
+      : sem);
+    const itemPlaca = (furo, [pino, uso = ''], direita) => {
+      const lido = r?.pinos[pino], li = document.createElement('li'), gpio = typeof pino === 'number';
+      li.className = !lido ? 'fora' : lido.est ?? 'mv';
+      li.classList.toggle('mudou', Date.now() - (mudouEm[pino] ?? 0) < 3000);
+      li.title = gpio ? `GPIO ${pino}${uso && ' · ' + uso}` : uso;
+      const v = Object.assign(document.createElement('span'), { className: 'v', textContent: lido ? valorPino(lido) : gpio ? uso : '' });
+      if (lido && !lido.est) v.style.setProperty('--nivel', `${Math.min(100, lido.mv / 33)}%`);
+      const partes = [Object.assign(document.createElement('small'), { textContent: furo }), Object.assign(document.createElement('b'), { textContent: pino }), v];
+      li.append(...(direita ? partes.reverse() : partes));
+      return li;
+    };
+    document.getElementById('pl-prg').replaceChildren(...LADO_PRG.map((p, i) => itemPlaca(`A${i + 3}`, p, false)));
+    document.getElementById('pl-rst').replaceChildren(...LADO_RST.map((p, i) => itemPlaca(`J${i + 3}`, p, true)));
+    document.getElementById('pl-log').replaceChildren(...(mudancas.length ? mudancas : ['Nada mudou ainda.']).map(t => Object.assign(document.createElement('li'), { textContent: t })));
+    const linha = (furo, [pino, uso = '']) => {
+      const lido = r?.pinos[pino], tr = document.createElement('tr');
+      const chega = typeof pino !== 'number' ? '' : !lido ? 'não medido'
+        : lido.est ? ESTADO_PINO[lido.est] + (lido.est !== 'S' && lido.mv !== null ? ` · ${lido.mv} mV` : '')
+        : `${lido.mv} mV`;
+      tr.classList.toggle('fora', !lido);
+      for (const v of [furo, typeof pino === 'number' ? `GPIO ${pino}` : pino, uso, chega]) tr.insertCell().textContent = v;
+      return tr;
+    };
+    document.getElementById('p-linhas').replaceChildren(...LADO_PRG.map((p, i) => linha(`A${i + 3}`, p)), ...LADO_RST.map((p, i) => linha(`J${i + 3}`, p)));
+  }
+
   // Tabela dos sensores: clique no cabeçalho ordena, clique na linha seleciona e centraliza no mapa
   const ORDENAR = { nome: s => s.nome, nivel: s => s.leitura?.pct ?? -1, tendencia: s => s.taxa ?? -Infinity, ultima: s => s.ultimaEm ?? 0 };
   let ordem = { col: 'nivel', desc: true };
@@ -647,7 +773,7 @@ const char PAGINA[] = R"html(<!doctype html>
     texto('k-online', `${SENSORES.filter(s => s.estado).length}/${SENSORES.length}`);
     texto('k-atencao', conta('Atenção'));
     texto('k-critico', conta('Crítico'));
-    texto('k-maior', maior ? `${fmt(maior.leitura.pct, 0)}%` : '–');
+    texto('k-maior', `${fmt(maior ? maior.leitura.pct : 0, 0)}%`);
     texto('k-maior-nome', maior?.nome ?? '');
 
     const chave = ORDENAR[ordem.col];
@@ -657,7 +783,7 @@ const char PAGINA[] = R"html(<!doctype html>
     for (const s of SENSORES) {
       const [nome, nivelTd, status, tend, ultima] = s.linha.cells;
       nome.textContent = s.nome;
-      nivelTd.textContent = s.leitura ? `${fmt(s.leitura.pct, 0)}%` : '–';
+      nivelTd.textContent = `${fmt(s.leitura ? s.leitura.pct : 0, 0)}%`;
       status.firstChild.textContent = s.estado === undefined ? 'Conectando…' : !s.estado ? 'Offline' : s.leitura ? s.leitura.faixa.rotulo : 'Sem leitura';
       status.firstChild.style.setProperty('--cor', s.leitura ? s.leitura.faixa.cor : 'var(--sem-leitura)');
       tend.textContent = tendencia(s)?.curta ?? '–';
@@ -669,7 +795,7 @@ const char PAGINA[] = R"html(<!doctype html>
     if (periodo > 300) grafico.setData(dadosGrafico());
     tituloGrafico();
     texto('tendencia', tendencia(s)?.longa ?? 'Tendência: calculando (precisa de ~20 s de leituras)…');
-    texto('d-dist', s.leitura ? `${fmt(s.leitura.cm)} cm` : '–');
+    texto('d-dist', `${fmt(s.leitura ? s.leitura.cm : 0)} cm`);
     texto('d-ultima', ha(s.ultimaEm));
     texto('d-validas', v.length ? `${Math.round(v.filter(Boolean).length / v.length * 100)}% das últimas ${v.length}` : '–');
     texto('d-pinos', s.estado ? `ECHO (${s.estado.pinoEco ?? 32}) = ${s.estado.eco} · TRIG (${s.estado.pinoTrig ?? 33}) = ${s.estado.trig}` : '–');
@@ -709,7 +835,7 @@ const char PAGINA[] = R"html(<!doctype html>
     for (const s of SENSORES) {
       const r = serie(s);
       r.t.forEach((t, i) => linhas.push([s.nome, new Date(t * 1000).toLocaleString('pt-BR'), num(r.dist[i]), num(r.agua[i]),
-        num(r.agua[i] === null ? null : r.agua[i] / s.profundidade * 100, 0)].join(';')));
+        num(r.agua[i] === null ? null : r.agua[i] / s.cheio * 100, 0)].join(';')));
     }
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob(['﻿' + linhas.join('\n')], { type: 'text/csv' }));
@@ -746,6 +872,7 @@ const char PAGINA[] = R"html(<!doctype html>
   setInterval(renderizar, 1000);
   setInterval(() => buscarChuva(selecionado), 60e3);
   setInterval(() => buscarInfo(selecionado), 5000);
+  setInterval(() => document.getElementById('pinos').hidden && document.getElementById('placa').hidden || buscarPinos(), 300);
 </script>
 </body>
 </html>

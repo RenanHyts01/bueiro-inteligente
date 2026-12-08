@@ -1,4 +1,4 @@
-// Gateway (Heltec WiFi LoRa 32 V4, ESP32-S3 + SX1262) no Wi-Fi: recebe os pacotes LoRa "BI,..." do no_sensor e faz
+// Gateway (Heltec WiFi LoRa 32 V4, ESP32-S3 + SX1262) no Wi-Fi: recebe os pacotes LoRa "BI,..." e "PI,..." (pinos) do no_sensor e faz
 // POST de cada um em http://<SERVIDOR>/leituras (text/plain), com RSSI e SNR no fim:
 //   BI,33.1,,12.0,1.80,011,111,-87,9.5
 // O servidor responde 204. Imprime cada pacote, RSSI/SNR e o status HTTP na serial (115200).
@@ -90,7 +90,7 @@ void loop() {
   String pacote;
   int st = radio.readData(pacote);
   if (st != RADIOLIB_ERR_NONE) { Serial.printf("pacote com erro (código %d; -7 = CRC)\n", st); return; }
-  if (!pacote.startsWith("BI,")) return;  // outro rádio na mesma frequência
+  if (!pacote.startsWith("BI,") && !pacote.startsWith("PI,")) return;  // outro rádio na mesma frequência
 
   String corpo = pacote + "," + String(lroundf(radio.getRSSI())) + "," + String(radio.getSNR(), 1);
 
