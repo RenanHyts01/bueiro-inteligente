@@ -40,6 +40,10 @@ def sql(q, args=()):
         return Cursor([(rs[-1][0], rs[-1][2], rs[-1][3], rs[-1][4], rs[-1][5])] if rs else [])
     if 'group by 1' in q:
         return Cursor([])
+    if q.startswith('select count(*)'):  # /banco.json
+        return Cursor([(len(linhas), linhas[0][0], linhas[-1][0])] if linhas else [(0, None, None)])
+    if 'limit 20' in q:
+        return Cursor([(l[0],) + l[2:] for l in reversed(linhas) if l[1] == args[0]][:20])
     return Cursor([(None, 0, None, None)])
 servidor.sql = sql
 
@@ -83,6 +87,12 @@ st, corpo = get('/')
 caso('/ serve o painel', st == 200 and b'Bueiro Inteligente' in corpo, f'{len(corpo)} bytes')
 st, corpo = get('/maquete')
 caso('/maquete serve a maquete', st == 200 and b'Maquete' in corpo, f'{len(corpo)} bytes')
+st, corpo = get('/banco')
+caso('/banco serve a tela do banco de dados', st == 200 and b'Banco de dados' in corpo, f'{len(corpo)} bytes')
+st, corpo = get('/banco.json?s=0')
+b = json.loads(corpo)
+caso('/banco.json devolve total e últimas linhas do sensor', st == 200 and b['total'] == len(linhas) and 0 < len(b['linhas']) <= 20
+     and b['linhas'][0][0] >= b['linhas'][-1][0] and len(b['linhas'][0]) == 7, f"total {b['total']}, {len(b['linhas'])} linhas")
 
 # 3) tempo de resposta: 200 POST + 200 GET /estado
 tp, tg = [], []

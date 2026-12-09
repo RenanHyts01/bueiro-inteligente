@@ -13,6 +13,7 @@ from preview import pagina, lib_arquivo
 
 N = 3
 PINOS = [(32, 13), (22, 23), (17, 33)]  # (ECHO, TRIG) de cada ultrassom: igual ao no_sensor.ino, só pra aba Diagnóstico
+ORIGEM = 'PostgreSQL · tabela leitura'  # o que a página /banco diz que está lendo; o modo memória troca
 OFFLINE_S = 10  # sem pacote há mais que isso, /estado devolve null e a página mostra offline (o nó manda 1 por segundo)
 
 conn = None
@@ -116,6 +117,14 @@ class Handler(BaseHTTPRequestHandler):
             self.responder(200, pagina(0).encode(), 'text/html; charset=utf-8')
         elif url.path == '/maquete':  # 3 bueiros + córrego por baixo (sensor/maquete.html)
             self.responder(200, Path(__file__).with_name('maquete.html').read_bytes(), 'text/html; charset=utf-8')
+        elif url.path == '/banco':  # tabela das leituras gravadas, atualizada a cada 2 s (sensor/banco.html)
+            self.responder(200, Path(__file__).with_name('banco.html').read_bytes(), 'text/html; charset=utf-8')
+        elif url.path == '/banco.json':
+            total, primeira, ultima = sql('select count(*), extract(epoch from min(em)), extract(epoch from max(em)) from leitura').fetchone()
+            linhas = sql('select extract(epoch from em), cm, turb, eco, trig, rssi, snr from leitura where sensor = %s'
+                         ' order by em desc limit 20', (s,)).fetchall()
+            self.responder(200, {'origem': ORIGEM, 'total': total, 'primeira': primeira and float(primeira),
+                                 'ultima': ultima and float(ultima), 'linhas': [[float(l[0])] + list(l[1:]) for l in linhas]})
         elif lib_arquivo(url.path):  # Leaflet e uPlot locais, usados quando a sala não tem internet
             self.responder(200, *lib_arquivo(url.path))
         elif url.path == '/estado':

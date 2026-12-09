@@ -42,6 +42,11 @@ def sql(q, args=()):
             for i in range(0, len(args), 7):
                 linhas.append((agora,) + tuple(args[i:i + 7]))
             return Resultado([])
+        if q.startswith('select count(*)'):  # /banco.json: total, primeira, última
+            return Resultado([(len(linhas), linhas[0][0], linhas[-1][0])] if linhas else [(0, None, None)])
+        if 'limit 20' in q:  # /banco.json: 20 últimas do sensor, mais nova primeiro
+            ult = [(l[0],) + l[2:] for l in reversed(linhas) if l[1] == args[0]][:20]
+            return Resultado(ult)
         if 'order by em desc limit 1' in q:  # /estado
             for l in reversed(linhas):
                 if l[1] == args[0]:
@@ -69,6 +74,7 @@ def sql(q, args=()):
 
 
 servidor.sql = sql
+servidor.ORIGEM = 'modo memória · sem banco, os dados somem ao fechar'
 
 if __name__ == '__main__':
     if not os.environ.get('TOKEN'):

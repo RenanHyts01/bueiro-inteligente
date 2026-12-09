@@ -1,0 +1,113 @@
+<!doctype html>
+<!-- Banco de dados: o que está gravado na tabela leitura, relido a cada 2 s por /banco.json?s=canal.
+     Mesma consulta da tela VER_AO_VIVO.bat, para mostrar na apresentação que as leituras chegam ao banco.
+     Servida em /banco pelo servidor.py e pelo servidor_memoria.py. -->
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Banco de dados · Bueiro Inteligente</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: light; --surface: #fcfcfb; --text: #0b0b0b; --muted: #52514e; --grid: #e6e5e0; --series: #2a78d6; --novo: #dcebfb; }
+  @media (prefers-color-scheme: dark) {
+    :root { color-scheme: dark; --surface: #1a1a19; --text: #ffffff; --muted: #c3c2b7; --grid: #33332f; --series: #3987e5; --novo: #1e3550; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px system-ui, sans-serif; background: var(--surface); color: var(--text); }
+  header { padding: 10px 16px; border-bottom: 1px solid var(--grid); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  h1 { font-size: 18px; margin: 0; }
+  header a { color: var(--text); font-size: 14px; text-decoration: none; border: 1px solid var(--grid); border-radius: 6px; padding: 6px 10px; white-space: nowrap; }
+  header a:hover { border-color: var(--muted); }
+  main { max-width: 1000px; margin: 0 auto; padding: 16px; }
+  #cartoes { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
+  .cartao { border: 1px solid var(--grid); border-radius: 8px; padding: 10px 12px; }
+  .cartao span { display: block; font-size: 13px; color: var(--muted); }
+  .cartao strong { display: block; font-size: 24px; font-variant-numeric: tabular-nums; }
+  .linha { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 16px 0 8px; }
+  #origem { font-size: 13px; color: var(--muted); }
+  #origem::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--muted); }
+  #origem.vivo::before { background: #2e9d4a; }
+  .sensores { display: flex; gap: 6px; }
+  .sensores button { font: inherit; font-size: 14px; color: var(--text); background: none; border: 1px solid var(--grid); border-radius: 6px; padding: 6px 10px; cursor: pointer; }
+  .sensores button[aria-pressed="true"] { border-color: var(--series); color: var(--series); font-weight: 600; }
+  .tabela { overflow-x: auto; border: 1px solid var(--grid); border-radius: 8px; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 14px; }
+  th, td { padding: 7px 10px; text-align: right; white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  th { font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--grid); }
+  tbody tr + tr td { border-top: 1px solid var(--grid); }
+  td { transition: background 1.5s; }
+  tr.novo td { background: var(--novo); transition: none; }
+  td.vazio { color: var(--muted); }
+  .nota { font-size: 13px; color: var(--muted); }
+  @media (prefers-reduced-motion: reduce) { tr.novo td { transition: none; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Banco de dados · leituras gravadas</h1>
+  <a href="/">← Painel</a>
+</header>
+<main>
+  <div id="cartoes">
+    <div class="cartao"><span>Linhas gravadas</span><strong id="total">–</strong></div>
+    <div class="cartao"><span>Primeira gravação</span><strong id="primeira">–</strong></div>
+    <div class="cartao"><span>Última gravação</span><strong id="ultima">–</strong></div>
+  </div>
+  <div class="linha">
+    <span id="origem">conectando…</span>
+    <div class="sensores" role="group" aria-label="Bueiro">
+      <button data-s="0" aria-pressed="true">Bueiro 1</button>
+      <button data-s="1" aria-pressed="false">Bueiro 2</button>
+      <button data-s="2" aria-pressed="false">Bueiro 3</button>
+    </div>
+  </div>
+  <div class="tabela">
+    <table>
+      <thead><tr><th>Gravado em</th><th>Distância (cm)</th><th>Turbidez (V)</th><th>Eco</th><th>Trig</th><th>RSSI (dBm)</th><th>SNR (dB)</th></tr></thead>
+      <tbody id="linhas"><tr><td colspan="7" class="vazio">carregando…</td></tr></tbody>
+    </table>
+  </div>
+  <p class="nota">20 últimas linhas do bueiro escolhido, a mais nova em cima, relidas do banco a cada 2 s. Cada pacote do nó grava uma linha
+    por bueiro. Distância vazia é bueiro sem ultrassom; RSSI e SNR ficam em 0 quando o pacote chega pelo cabo USB, sem rádio LoRa.</p>
+</main>
+<script>
+  const $ = id => document.getElementById(id);
+  const data = t => new Date(t * 1000).toLocaleString('pt-BR');
+  const hora = t => new Date(t * 1000).toLocaleTimeString('pt-BR');
+  const num = (v, casas) => v === null ? '–' : v.toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas });
+  let s = 0, vistos = null;
+
+  document.querySelectorAll('.sensores button').forEach(b => b.onclick = () => {
+    document.querySelectorAll('.sensores button').forEach(o => o.setAttribute('aria-pressed', o === b));
+    s = +b.dataset.s; vistos = null; atualizar();
+  });
+
+  async function atualizar() {
+    try {
+      const r = await fetch('/banco.json?s=' + s, { cache: 'no-store' });
+      if (!r.ok) throw new Error(r.status);
+      const d = await r.json();
+      $('total').textContent = d.total.toLocaleString('pt-BR');
+      $('primeira').textContent = d.primeira ? data(d.primeira) : '–';
+      $('ultima').textContent = d.ultima ? hora(d.ultima) : '–';
+      $('origem').textContent = d.origem + ' · atualizado às ' + new Date().toLocaleTimeString('pt-BR');
+      $('origem').className = d.ultima && Date.now() / 1000 - d.ultima < 10 ? 'vivo' : '';
+      const antes = vistos;
+      vistos = new Set(d.linhas.map(l => l[0]));
+      $('linhas').innerHTML = d.linhas.length ? d.linhas.map(([t, cm, turb, eco, trig, rssi, snr]) =>
+        `<tr${antes && !antes.has(t) ? ' class="novo"' : ''}><td>${data(t)}</td><td${cm === null ? ' class="vazio"' : ''}>${num(cm, 1)}</td>` +
+        `<td>${num(turb, 2)}</td><td>${eco ?? '–'}</td><td>${trig ?? '–'}</td><td>${rssi ?? '–'}</td><td>${num(snr, 1)}</td></tr>`).join('')
+        : '<tr><td colspan="7" class="vazio">nenhuma leitura gravada para este bueiro</td></tr>';
+      requestAnimationFrame(() => requestAnimationFrame(() => document.querySelectorAll('tr.novo').forEach(tr => tr.classList.remove('novo'))));
+    } catch (e) {
+      $('origem').textContent = 'sem resposta do servidor (' + e.message + ')';
+      $('origem').className = '';
+    }
+  }
+  atualizar();
+  setInterval(atualizar, 2000);
+</script>
+</body>
+</html>

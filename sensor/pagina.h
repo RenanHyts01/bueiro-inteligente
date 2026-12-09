@@ -153,6 +153,7 @@ const char PAGINA[] = R"html(<!doctype html>
     <button id="tv">Modo TV</button>
     <button id="csv">Exportar CSV</button>
     <a href="/maquete">Maquete</a>  <!-- só no servidor.py/preview.py; o ESP32 sozinho não serve /maquete -->
+    <a href="/banco">Banco de dados</a>  <!-- só no servidor.py/servidor_memoria.py: tabela das leituras gravadas -->
   </div>
 </header>
 <section id="resumo" aria-label="Resumo">
